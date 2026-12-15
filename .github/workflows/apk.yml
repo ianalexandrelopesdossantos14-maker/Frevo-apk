@@ -1,5 +1,5 @@
 
-name: Gerar APK do Frevo
+name: Compilar APK do Frevo
 
 on:
   workflow_dispatch:
@@ -12,15 +12,11 @@ permissions:
 
 jobs:
   build:
-    name: Compilar Frevo
+    name: Extrair e compilar Frevo
     runs-on: ubuntu-latest
 
-    defaults:
-      run:
-        working-directory: frevo
-
     steps:
-      - name: Baixar código-fonte
+      - name: Baixar repositório
         uses: actions/checkout@v4
 
       - name: Configurar Node.js
@@ -34,38 +30,87 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Verificar projeto
+      - name: Extrair código-fonte
+        shell: bash
         run: |
-          echo "Verificando arquivos..."
-          ls -la
+          set -e
+
+          echo "Procurando ZIP do Frevo..."
+
+          ZIP_FILE=$(find . -maxdepth 2 -type f \
+            -iname 'Frevo-codigo-fonte*.zip' \
+            | head -n 1)
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ERRO: ZIP do Frevo não encontrado!"
+            echo "Arquivos disponíveis:"
+            find . -maxdepth 3 -type f
+            exit 1
+          fi
+
+          echo "ZIP encontrado: $ZIP_FILE"
+
+          EXTRACT_DIR="$RUNNER_TEMP/frevo-extraido"
+
+          mkdir -p "$EXTRACT_DIR"
+
+          unzip -o "$ZIP_FILE" -d "$EXTRACT_DIR"
+
+          echo "Procurando package.json..."
+
+          PACKAGE_JSON=$(find "$EXTRACT_DIR" \
+            -type f \
+            -name package.json \
+            | head -n 1)
+
+          if [ -z "$PACKAGE_JSON" ]; then
+            echo "ERRO: package.json não encontrado após extração!"
+            find "$EXTRACT_DIR" -maxdepth 5 -type f
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$PACKAGE_JSON")
+
+          echo "Projeto localizado: $PROJECT_DIR"
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+      - name: Verificar código-fonte
+        shell: bash
+        run: |
+          cd "$PROJECT_DIR"
+
           test -f package.json
           test -f capacitor.config.json
+          test -f www/index.html
+          test -f scripts/icones.js
+
+          echo "Código-fonte encontrado!"
+          ls -la
 
       - name: Instalar dependências
-        run: npm install
+        run: |
+          cd "$PROJECT_DIR"
+          npm install
 
-      - name: Criar projeto Android
-        run: npx cap add android
-
-      - name: Configurar ícones
-        run: node scripts/icones.js
-
-      - name: Sincronizar Capacitor
-        run: npx cap sync android
-
-      - name: Preparar Gradle
-        working-directory: frevo/android
-        run: chmod +x gradlew
+      - name: Criar projeto Android e sincronizar
+        run: |
+          cd "$PROJECT_DIR"
+          npm run android
 
       - name: Compilar APK
-        working-directory: frevo/android
-        run: ./gradlew --no-daemon assembleDebug
+        run: |
+          cd "$PROJECT_DIR/android"
 
-      - name: Publicar APK
+          chmod +x gradlew
+
+          ./gradlew --no-daemon assembleDebug
+
+      - name: Disponibilizar APK
         uses: actions/upload-artifact@v4
         with:
           name: Frevo-APK
-          path: frevo/android/app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ env.PROJECT_DIR }}/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
           
