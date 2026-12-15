@@ -1,5 +1,5 @@
 
-name: Compilar APK do Frevo
+name: Extrair e Compilar APK
 
 on:
   workflow_dispatch:
@@ -12,8 +12,11 @@ permissions:
 
 jobs:
   build:
-    name: Extrair e compilar Frevo
+    name: Compilar aplicativo Android
     runs-on: ubuntu-latest
+
+    env:
+      ZIP_NAME: "Frevo-codigo-fonte (1).zip"
 
     steps:
       - name: Baixar repositório
@@ -30,86 +33,82 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Extrair código-fonte
+      - name: Extrair ZIP automaticamente
         shell: bash
         run: |
           set -e
 
-          echo "Procurando ZIP do Frevo..."
+          echo "Procurando: $ZIP_NAME"
 
-          ZIP_FILE=$(find . -maxdepth 2 -type f \
-            -iname 'Frevo-codigo-fonte*.zip' \
-            | head -n 1)
+          ZIP_PATH="./$ZIP_NAME"
 
-          if [ -z "$ZIP_FILE" ]; then
-            echo "ERRO: ZIP do Frevo não encontrado!"
+          if [ ! -f "$ZIP_PATH" ]; then
+            echo "ERRO: ZIP não encontrado!"
             echo "Arquivos disponíveis:"
-            find . -maxdepth 3 -type f
+            find . -maxdepth 2 -type f
             exit 1
           fi
 
-          echo "ZIP encontrado: $ZIP_FILE"
+          mkdir -p "$RUNNER_TEMP/projeto"
 
-          EXTRACT_DIR="$RUNNER_TEMP/frevo-extraido"
+          unzip -q "$ZIP_PATH" -d "$RUNNER_TEMP/projeto"
 
-          mkdir -p "$EXTRACT_DIR"
+          echo "ZIP extraído!"
 
-          unzip -o "$ZIP_FILE" -d "$EXTRACT_DIR"
+      - name: Localizar projeto Capacitor
+        shell: bash
+        run: |
+          set -e
 
-          echo "Procurando package.json..."
+          ROOT="$RUNNER_TEMP/projeto"
 
-          PACKAGE_JSON=$(find "$EXTRACT_DIR" \
-            -type f \
-            -name package.json \
+          CONFIG=$(find "$ROOT" -type f \
+            -name capacitor.config.json \
+            -not -path '*/node_modules/*' \
             | head -n 1)
 
-          if [ -z "$PACKAGE_JSON" ]; then
-            echo "ERRO: package.json não encontrado após extração!"
-            find "$EXTRACT_DIR" -maxdepth 5 -type f
+          if [ -z "$CONFIG" ]; then
+            echo "ERRO: capacitor.config.json não encontrado!"
             exit 1
           fi
 
-          PROJECT_DIR=$(dirname "$PACKAGE_JSON")
+          PROJECT_DIR=$(dirname "$CONFIG")
 
-          echo "Projeto localizado: $PROJECT_DIR"
+          if [ ! -f "$PROJECT_DIR/package.json" ]; then
+            echo "ERRO: package.json não encontrado!"
+            exit 1
+          fi
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
-      - name: Verificar código-fonte
-        shell: bash
-        run: |
-          cd "$PROJECT_DIR"
-
-          test -f package.json
-          test -f capacitor.config.json
-          test -f www/index.html
-          test -f scripts/icones.js
-
-          echo "Código-fonte encontrado!"
-          ls -la
+          echo "Projeto: $PROJECT_DIR"
 
       - name: Instalar dependências
         run: |
           cd "$PROJECT_DIR"
           npm install
 
-      - name: Criar projeto Android e sincronizar
+      - name: Preparar Android
+        shell: bash
         run: |
           cd "$PROJECT_DIR"
-          npm run android
+
+          if [ ! -d android ]; then
+            npx cap add android
+          fi
+
+          npx cap sync android
 
       - name: Compilar APK
         run: |
           cd "$PROJECT_DIR/android"
-
           chmod +x gradlew
-
           ./gradlew --no-daemon assembleDebug
 
-      - name: Disponibilizar APK
+      - name: Publicar APK
         uses: actions/upload-artifact@v4
         with:
-          name: Frevo-APK
+          name: Aplicativo-APK
           path: ${{ env.PROJECT_DIR }}/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
