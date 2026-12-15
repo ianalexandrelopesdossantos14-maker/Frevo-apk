@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
 
     env:
-      ZIP_NAME: "Frevo-codigo-fonte (2).zip"
+      ZIP_NAME: "Frevo-codigo-fonte (3).zip"
 
     steps:
       - name: Baixar repositório
